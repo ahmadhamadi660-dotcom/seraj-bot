@@ -57,7 +57,7 @@ def main() -> int:
         "setWebhook",
         url=url,
         secret_token=SECRET,
-        allowed_updates=json.dumps(["message", "callback_query"]),
+        allowed_updates=json.dumps(["message"]),
         drop_pending_updates="true",
         max_connections="40",
     )

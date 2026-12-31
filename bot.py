@@ -66,37 +66,6 @@ ALLOWED_USER_IDS = {
 
 SEND_TRANSCRIPT = os.getenv("SEND_TRANSCRIPT", "false").lower() in {"1", "true", "yes"}
 
-# --- channel subscription gate ---------------------------------------------
-# REQUIRED_CHANNEL: @username or numeric id (-100...). Empty means no gate.
-# CHANNEL_GATE: "off" disables the gate without touching REQUIRED_CHANNEL.
-# The bot must be an admin in that channel, otherwise getChatMember fails.
-REQUIRED_CHANNEL = os.getenv("REQUIRED_CHANNEL", "").strip()
-CHANNEL_INVITE_LINK = os.getenv("CHANNEL_INVITE_LINK", "").strip()
-_CHANNEL_GATE_RAW = os.getenv("CHANNEL_GATE", "").strip().lower()
-CHANNEL_VERIFY_TTL = _int("CHANNEL_VERIFY_TTL", 300)
-CHANNEL_VERIFIED: dict[int, float] = {}
-GATE_LAST_ERROR: str = ""
-
-
-def gate_enabled() -> bool:
-    if _CHANNEL_GATE_RAW in {"off", "0", "false", "no"}:
-        return False
-    if _CHANNEL_GATE_RAW in {"on", "1", "true", "yes"}:
-        return bool(REQUIRED_CHANNEL)
-    return bool(REQUIRED_CHANNEL)
-
-
-def channel_link() -> str:
-    if CHANNEL_INVITE_LINK:
-        return CHANNEL_INVITE_LINK
-    if not REQUIRED_CHANNEL:
-        return ""
-    if REQUIRED_CHANNEL.startswith("@"):
-        return "https://t.me/" + REQUIRED_CHANNEL[1:]
-    if REQUIRED_CHANNEL.lstrip("-").isdigit():
-        return ""  # private channel: needs CHANNEL_INVITE_LINK
-    return "https://t.me/" + REQUIRED_CHANNEL
-
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
@@ -163,16 +132,13 @@ async def tg_call(session: aiohttp.ClientSession, method: str, **kwargs):
     return None
 
 
-async def send_text(session, chat_id: int, text: str, reply_to: int | None = None,
-                    reply_markup: dict | None = None) -> None:
+async def send_text(session, chat_id: int, text: str, reply_to: int | None = None) -> None:
     text = text.strip() or prompts.ERROR_MESSAGE
     for i in range(0, len(text), MAX_TEXT_REPLY_CHARS):
         chunk = text[i : i + MAX_TEXT_REPLY_CHARS]
         payload = {"chat_id": chat_id, "text": chunk, "disable_web_page_preview": True}
         if reply_to and i == 0:
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
-        if reply_markup and i == 0:
-            payload["reply_markup"] = reply_markup
         await tg_call(session, "sendMessage", json=payload)
 
 
@@ -211,88 +177,6 @@ async def send_voice(session, chat_id: int, text: str, reply_to: int | None = No
         form.add_field("reply_parameters", '{"message_id": %d, "allow_sending_without_reply": true}' % reply_to)
     result = await tg_call(session, "sendVoice", data=form)
     return bool(result and result.get("ok"))
-
-
-# --------------------------------------------------------------------------
-# Channel subscription gate
-# --------------------------------------------------------------------------
-
-
-async def is_subscribed(session, user_id: int) -> bool | None:
-    """True if subscribed, False if not, None if the check itself failed."""
-    global GATE_LAST_ERROR
-    result = await tg_call(session, "getChatMember", json={"chat_id": REQUIRED_CHANNEL, "user_id": user_id})
-    if not result or not result.get("ok"):
-        GATE_LAST_ERROR = str((result or {}).get("description") or "getChatMember failed")[:200]
-        log.error("getChatMember failed for %s in %s: %s", user_id, REQUIRED_CHANNEL, GATE_LAST_ERROR)
-        return None
-    status = (result.get("result") or {}).get("status")
-    if status in ("creator", "administrator", "member"):
-        return True
-    if status == "restricted":
-        return bool((result.get("result") or {}).get("is_member"))
-    return False
-
-
-async def gate_allows(session, user_id: int) -> bool:
-    """Cached membership check. Fails open if Telegram cannot answer, so a
-    misconfigured channel never bricks the bot; the error is logged and shown
-    on /health instead."""
-    if not gate_enabled():
-        return True
-    seen = CHANNEL_VERIFIED.get(user_id, 0)
-    if time.time() - seen < CHANNEL_VERIFY_TTL:
-        return True
-    subscribed = await is_subscribed(session, user_id)
-    if subscribed is None:
-        return True
-    if subscribed:
-        CHANNEL_VERIFIED[user_id] = time.time()
-        return True
-    CHANNEL_VERIFIED.pop(user_id, None)
-    return False
-
-
-def gate_markup() -> dict:
-    rows = []
-    link = channel_link()
-    if link:
-        rows.append([{"text": "اشترك بالقناة", "url": link}])
-    rows.append([{"text": "تحقق من الاشتراك", "callback_data": "checksub"}])
-    return {"inline_keyboard": rows}
-
-
-async def send_gate(session, chat_id: int, user_id: int) -> None:
-    name = REQUIRED_CHANNEL if REQUIRED_CHANNEL.startswith("@") else "القناة"
-    text = prompts.SUBSCRIBE_REQUIRED.format(channel=name)
-    await send_text(session, chat_id, text, reply_markup=gate_markup())
-
-
-async def handle_callback(session, cq: dict) -> None:
-    cq_id = cq.get("id")
-    user_id = int((cq.get("from") or {}).get("id") or 0)
-    message = cq.get("message") or {}
-    chat_id = (message.get("chat") or {}).get("id")
-    data = cq.get("data") or ""
-
-    if data != "checksub" or not gate_enabled():
-        await tg_call(session, "answerCallbackQuery", json={"callback_query_id": cq_id})
-        return
-
-    subscribed = await is_subscribed(session, user_id)
-    if subscribed is None:
-        await tg_call(session, "answerCallbackQuery",
-                      json={"callback_query_id": cq_id, "text": prompts.SUBSCRIBE_CHECK_FAILED, "show_alert": True})
-        return
-    if subscribed:
-        CHANNEL_VERIFIED[user_id] = time.time()
-        await tg_call(session, "answerCallbackQuery", json={"callback_query_id": cq_id, "text": "تم"})
-        if chat_id:
-            await send_text(session, chat_id, prompts.SUBSCRIBE_OK)
-    else:
-        CHANNEL_VERIFIED.pop(user_id, None)
-        await tg_call(session, "answerCallbackQuery",
-                      json={"callback_query_id": cq_id, "text": prompts.SUBSCRIBE_STILL, "show_alert": True})
 
 
 # --------------------------------------------------------------------------
@@ -416,9 +300,6 @@ async def handle_voice(session, msg: dict, user_id: int, chat_id: int) -> None:
 
 
 async def handle_update(session, update: dict) -> None:
-    if "callback_query" in update:
-        await handle_callback(session, update["callback_query"])
-        return
     msg = update.get("message") or update.get("edited_message")
     if not isinstance(msg, dict):
         return
@@ -434,10 +315,6 @@ async def handle_update(session, update: dict) -> None:
         return
 
     forget_idle()
-
-    if gate_enabled() and not await gate_allows(session, user_id):
-        await send_gate(session, chat_id, user_id)
-        return
 
     if "voice" in msg:
         await handle_voice(session, msg, user_id, chat_id)
@@ -491,13 +368,6 @@ async def health(_request: web.Request) -> web.Response:
     payload = providers.status()
     payload["ok"] = True
     payload["memory_users"] = len(MEMORY)
-    payload["channel_gate"] = {
-        "enabled": gate_enabled(),
-        "channel": REQUIRED_CHANNEL or None,
-        "link": channel_link() or None,
-        "verified_users": len(CHANNEL_VERIFIED),
-        "last_error": GATE_LAST_ERROR or None,
-    }
     return web.json_response(payload)
 
 
@@ -536,7 +406,6 @@ def main() -> None:
     for m in st["stt_models"]:
         log.info("  stt  %s cap %s", m["model"], m["limit"])
     log.info("daily ceilings: %s replies, %s voice notes, %s spoken", st["llm"]["limit"], st["stt"]["limit"], st["tts"]["limit"])
-    log.info("channel gate: %s (%s)", "on" if gate_enabled() else "off", REQUIRED_CHANNEL or "no channel set")
     web.run_app(create_app(), host="0.0.0.0", port=PORT)
 
 

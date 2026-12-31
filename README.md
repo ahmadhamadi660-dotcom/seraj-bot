@@ -50,7 +50,6 @@ Locally you still need a public HTTPS URL for the webhook, so most people skip s
    | --- | --- |
    | `TELEGRAM_BOT_TOKEN` | from BotFather |
    | `GEMINI_API_KEY` | from AI Studio |
-   | `REQUIRED_CHANNEL` | optional: `@channel` to gate the bot |
    | `WEBHOOK_SECRET` | any long random string: `python -c "import secrets;print(secrets.token_urlsafe(32))"` |
    | `PYTHON_VERSION` | `3.11.9` |
 
@@ -104,28 +103,7 @@ minute to wake, so the first message after a quiet spell is slow. Two options:
   every 10 minutes. Keep it to waking hours only (say 08:00–24:00 Beirut) so the service stays
   under the 750 free instance-hours per month.
 
-## 6. Channel subscription gate (optional, on when a channel is set)
-
-If `REQUIRED_CHANNEL` is set, nobody can use the bot until they subscribe to that channel.
-
-- `REQUIRED_CHANNEL=@yourchannel` or `REQUIRED_CHANNEL=-1001234567890`
-- `CHANNEL_GATE=off` switches the whole gate off without clearing the channel
-- `CHANNEL_INVITE_LINK=...` for a private channel that has no public username
-- `CHANNEL_VERIFY_TTL=300` seconds a passing check is remembered before re-checking
-
-**The bot must be an admin in that channel.** Without admin rights Telegram refuses
-`getChatMember` and the gate cannot see who is subscribed. Add the bot to the channel,
-then Channel settings, Administrators, Add Administrator, pick the bot, save.
-
-What a blocked user sees: one message naming the channel, a button that opens the channel,
-and a button «تحقق من الاشتراك». Pressing it re-checks membership with `getChatMember`,
-welcomes them in if they subscribed, or shows an alert saying they still are not.
-
-If Telegram cannot answer the check at all (wrong channel id, bot not admin, channel
-deleted) the gate lets people through rather than locking everyone out, and the reason
-appears on `/health` under `channel_gate.last_error`.
-
-## 7. Where to change things
+## 6. Where to change things
 
 | What | File |
 | --- | --- |
@@ -133,7 +111,7 @@ appears on `/health` under `channel_gate.last_error`.
 | All the user-facing short messages (limit reached, errors) | `prompts.py` |
 | Models, voices, daily caps | environment variables (see `.env.example`) |
 
-## 8. What it can do per day, and what happens when it can't
+## 7. What it can do per day, and what happens when it can't
 
 `providers.py` holds a chain of models. The best free model answers first; when its
 own daily allowance is used up the next one takes over. Every model has its own
@@ -176,7 +154,7 @@ free quota resets. Change `DAY_UTC_OFFSET_HOURS` to `3` to reset at local midnig
 When a ceiling is reached, the user gets one short Arabic message and nothing more that
 day. `/usage` shows today's counts per model.
 
-## 9. Known weak points (read this)
+## 8. Known weak points (read this)
 
 - **edge-tts is unofficial.** It drives Microsoft Edge's read-aloud service. It has real
   Syrian voices and costs nothing, but Microsoft has not licensed it for automated use and
@@ -199,7 +177,7 @@ day. `/usage` shows today's counts per model.
   matters more than volume, lower `DAILY_LLM_LIMIT` to about 900 and the bot will stop
   at the end of the good tier instead of switching down.
 
-## 10. Files
+## 9. Files
 
 ```
 bot.py                 webhook server, Telegram, edge-tts, memory, quota messages
@@ -212,6 +190,5 @@ scripts/set_webhook.py register / inspect / delete the Telegram webhook
 scripts/doctor.py      first-run check with real keys: token, Gemini, edge-tts, transcription
 tests/smoke_test.py    offline: routing, memory, quotas, text/voice symmetry
 tests/chain_test.py    offline: model fall-through, per-model counters, provider skipping
-tests/gate_test.py     offline: subscription gate, the check button, cache, fail-open
 tests/webhook_test.py  offline: HTTP layer, secret check, health endpoint
 ```
