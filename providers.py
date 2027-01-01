@@ -43,7 +43,8 @@ GROQ_API = "https://api.groq.com/openai/v1"
 CF_API = "https://api.cloudflare.com/client/v4"
 
 TIMEOUT = _int("PROVIDER_TIMEOUT", 30)
-MAX_TOKENS = _int("MAX_OUTPUT_TOKENS", 700)
+MAX_TOKENS = _int("MAX_OUTPUT_TOKENS", 250)
+THINKING_LEVEL = os.getenv("THINKING_LEVEL", "minimal").strip()
 
 # --- chain -----------------------------------------------------------------
 # Format: provider:model:daily_cap, comma separated. Caps sit under the provider's
@@ -227,17 +228,23 @@ async def _gemini_chat(session: aiohttp.ClientSession, model: str, prompt: str) 
     # Gemma models on the Gemini API do not take a separate system instruction,
     # so for those the prompt is prefixed instead. Same behaviour, no 400s.
     if model.startswith("gemma"):
+        gen = {"max_output_tokens": MAX_TOKENS}
+        if THINKING_LEVEL:
+            gen["thinking_level"] = THINKING_LEVEL
         body = {
             "model": model,
             "input": f"{prompts.SYSTEM_PROMPT}\n\n{prompt}",
-            "generation_config": {"max_output_tokens": MAX_TOKENS},
+            "generation_config": gen,
         }
     else:
+        gen: dict = {"max_output_tokens": MAX_TOKENS}
+        if THINKING_LEVEL:
+            gen["thinking_level"] = THINKING_LEVEL
         body = {
             "model": model,
             "input": prompt,
             "system_instruction": prompts.SYSTEM_PROMPT,
-            "generation_config": {"max_output_tokens": MAX_TOKENS},
+            "generation_config": gen,
         }
     headers = {"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}
     async with session.post(

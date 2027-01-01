@@ -99,9 +99,13 @@ A free Render web service sleeps after 15 minutes with no traffic and takes abou
 minute to wake, so the first message after a quiet spell is slow. Two options:
 
 - Accept the one-minute wait.
-- Add a free cron ping (for example <https://cron-job.org>) to `https://<your-app>.onrender.com/health`
-  every 10 minutes. Keep it to waking hours only (say 08:00–24:00 Beirut) so the service stays
-  under the 750 free instance-hours per month.
+- Add a free cron ping to `https://<your-app>.onrender.com/health` every 10 minutes.
+  This repo already ships one: `.github/workflows/keepalive.yml` runs on GitHub's scheduler
+  every 10 minutes, free on a public repo, no account needed. Change the URL in that file if
+  the app URL changes. GitHub's scheduler is best effort, so a run can be a few minutes late
+  and the service may still nap occasionally; Telegram retries any update that hits a cold
+  start, so nothing is lost, it just arrives late.
+  Keeping it awake around the clock costs about 730 of the 750 free instance-hours a month.
 
 ## 6. Where to change things
 

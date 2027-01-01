@@ -203,6 +203,8 @@ async def handle_text(session, msg: dict, user_id: int, chat_id: int, text: str)
     text = text.strip()[:MAX_INPUT_CHARS]
     if not text:
         return
+    # Show "typing" immediately: the user sees the bot working within a second.
+    await tg_call(session, "sendChatAction", json={"chat_id": chat_id, "action": "typing"})
     if not providers.user_budget_left(user_id):
         await tell_limit_once(session, chat_id, user_id, prompts.USER_LIMIT_MESSAGE)
         return
@@ -228,6 +230,7 @@ async def handle_text(session, msg: dict, user_id: int, chat_id: int, text: str)
 
 
 async def handle_voice(session, msg: dict, user_id: int, chat_id: int) -> None:
+    await tg_call(session, "sendChatAction", json={"chat_id": chat_id, "action": "typing"})
     voice = msg["voice"]
     duration = int(voice.get("duration") or 0)
     if duration > VOICE_MAX_SECONDS:
@@ -291,6 +294,7 @@ async def handle_voice(session, msg: dict, user_id: int, chat_id: int) -> None:
     remember(user_id, "assistant", reply)
 
     if providers.tts_budget_left():
+        await tg_call(session, "sendChatAction", json={"chat_id": chat_id, "action": "record_voice"})
         providers.COUNTERS.add("tts")
         ok = await send_voice(session, chat_id, reply, reply_to=msg.get("message_id"))
         if ok:
