@@ -93,7 +93,8 @@ async def main() -> int:
     reset()
     s = ChainSession({"gemini-3.5-flash-lite": "rpm", "gemini-3.1-flash-lite": "gone"})
     text = await providers.chat(s, "مرحبا")
-    check("rpm/404 fall through to third", "gpt-oss-120b" in text or "gemma" in text, text)
+    third = providers.active_chain(providers.LLM_CHAIN)[2]["model"]
+    check("rpm/404 fall through to the third model", third in text, f"{third} vs {text}")
 
     # 5. everything out of quota -> QuotaExhausted
     reset()
@@ -159,7 +160,24 @@ async def main() -> int:
     providers.MODEL_COOLDOWN_UNTIL.clear()
     providers.GROQ_API_KEY = ""
 
-    # 13. status reports every model with its own numbers
+    # 13. OVH is keyless: it is in the chain with no configuration at all
+    reset()
+    names = {m["provider"] for m in providers.active_chain(providers.LLM_CHAIN)}
+    check("ovh active without a key", "ovh" in names, names)
+    # 14. an empty reply from a model falls through to the next one
+    reset()
+    class EmptyThenGood(ChainSession):
+        def post(self, url, json=None, data=None, headers=None, timeout=None, **kw):
+            model = (json or {}).get("model") or "?"
+            if model == "Meta-Llama-3_3-70B-Instruct":
+                self.seen.append(model)
+                return Resp(200, {"choices": [{"message": {"content": ""}}]})
+            return super().post(url, json=json, data=data, headers=headers, timeout=timeout, **kw)
+    s = EmptyThenGood({"gemini-3.5-flash-lite": "quota", "gemini-3.1-flash-lite": "quota"})
+    text = await providers.chat(s, "مرحبا")
+    check("empty reply falls through", bool(text) and "gemma" in text, text)
+
+    # 15. status reports every model with its own numbers
     st = providers.status()
     # four Gemini models are active with no Groq or Cloudflare keys present
     check("status lists models", len(st["chat_models"]) >= 4, st["chat_models"])

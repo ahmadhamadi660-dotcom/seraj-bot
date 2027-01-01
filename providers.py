@@ -42,6 +42,9 @@ CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 GEMINI_API = os.getenv("GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
 GROQ_API = "https://api.groq.com/openai/v1"
 CF_API = "https://api.cloudflare.com/client/v4"
+# OVHcloud AI Endpoints: anonymous, keyless, OpenAI-compatible, 2 req/min per IP per model.
+OVH_API = os.getenv("OVH_API_BASE", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1").rstrip("/")
+OVH_ENABLED = os.getenv("OVH_ENABLED", "on").strip().lower() not in {"off", "0", "false", "no"}
 
 TIMEOUT = _int("PROVIDER_TIMEOUT", 30)
 MAX_TOKENS = _int("MAX_OUTPUT_TOKENS", 250)
@@ -54,8 +57,9 @@ THINKING_LEVEL = os.getenv("THINKING_LEVEL", "minimal").strip()
 DEFAULT_LLM_CHAIN = (
     "groq:openai/gpt-oss-120b:90,"               # primary: LPU, sub-second, ~100/day real
     "groq:openai/gpt-oss-20b:90,"                # second Groq model, its own quota
-    "gemini:gemini-3.5-flash-lite:480,"          # silent fallback, ~500/day real
+    "gemini:gemini-3.5-flash-lite:480,"          # silent fallback, ~500/day real, ~1.0s
     "gemini:gemini-3.1-flash-lite:480,"          # same class, separate quota
+    "ovh:Meta-Llama-3_3-70B-Instruct:600,"       # keyless, 2 req/min per IP, ~1-2s when free
     "gemini:gemma-4-26b-a4b-it:4000,"            # volume model, 14,400/day real, ~11-16s
     "gemini:gemma-4-31b-it:4000,"                # second volume model, often 503/hangs
     "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast:120,"   # neuron-hungry
@@ -107,6 +111,8 @@ def _provider_ready(name: str) -> bool:
         return bool(GROQ_API_KEY)
     if name == "cloudflare":
         return bool(CF_ACCOUNT_ID and CF_API_TOKEN)
+    if name == "ovh":
+        return OVH_ENABLED  # keyless by design
     return False
 
 
@@ -325,6 +331,34 @@ async def _cloudflare_chat(session: aiohttp.ClientSession, model: str, prompt: s
         raise RuntimeError(f"cloudflare {resp.status}: {raw[:200]}")
 
 
+async def _ovh_chat(session: aiohttp.ClientSession, model: str, prompt: str) -> str:
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": prompts.SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "max_tokens": MAX_TOKENS,
+    }
+    headers = {"Content-Type": "application/json"}
+    async with session.post(
+        f"{OVH_API}/chat/completions", json=body, headers=headers,
+        timeout=aiohttp.ClientTimeout(total=TIMEOUT),
+    ) as resp:
+        raw = await resp.text()
+        if resp.status == 200:
+            data = await resp.json()
+            try:
+                return (data["choices"][0]["message"]["content"] or "").strip()
+            except (KeyError, IndexError):
+                return ""
+        if resp.status == 429:
+            raise _classify_429(raw)
+        if resp.status in (400, 401, 403, 404):
+            raise ModelUnavailable(f"{resp.status} {raw[:200]}")
+        raise RuntimeError(f"ovh {resp.status}: {raw[:200]}")
+
+
 async def _gemini_transcribe(session: aiohttp.ClientSession, model: str, audio: bytes, mime: str) -> str:
     body = {
         "model": model,
@@ -421,6 +455,8 @@ async def chat(session: aiohttp.ClientSession, prompt: str) -> str:
             return await _openai_chat(session, GROQ_API, GROQ_API_KEY, model, prompt)
         if provider == "cloudflare":
             return await _cloudflare_chat(session, model, prompt)
+        if provider == "ovh":
+            return await _ovh_chat(session, model, prompt)
         raise ModelUnavailable(f"unknown provider {provider}")
 
     return await _try_chain(session, LLM_CHAIN, "llm", call)

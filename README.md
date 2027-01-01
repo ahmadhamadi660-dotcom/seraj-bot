@@ -130,10 +130,16 @@ those keys are added.
 | Groq gpt-oss-20b | 90 | ~100/day | second Groq model, its own quota |
 | Gemini 3.5 Flash-Lite | 480 | ~500/day | silent fallback, good Levantine Arabic |
 | Gemini 3.1 Flash-Lite | 480 | ~500/day | same class, separate quota |
+| OVHcloud Llama 3.3 70B | 600 | 2 req/min per IP, keyless | extra capacity, no account at all |
 | Gemma 4 26B-A4B | 4000 | 14,400/day, 30/min | volume model, ~11-16s per reply |
 | Gemma 4 31B | 4000 | 14,400/day, 30/min | volume model, was 503 / hanging on 31 Dec |
 | Cloudflare Llama 3.3 70B | 120 | 10,000 neurons/day | decent, neuron-hungry |
 | Cloudflare Llama 3.1 8B | 300 | shared 10k neurons | last resort, weak Arabic |
+
+OVHcloud AI Endpoints needs no key and no account: the bot calls its anonymous
+OpenAI-compatible endpoint, 2 requests per minute per IP per model. That is tight, so it
+sits behind the two Gemini Flash-Lite models and its models cool down for 45 seconds after
+a 429. Set `OVH_ENABLED=off` to drop it.
 
 The switch between them is silent: the user never learns which model answered, and a
 model that returns a per-minute 429 is skipped for 45 seconds (`MODEL_COOLDOWN_SECONDS`)
