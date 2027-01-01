@@ -130,7 +130,36 @@ async def main() -> int:
     text = await providers.transcribe(s, b"audio", "audio/ogg")
     check("stt falls through", "gemini-3.5-transcribe" in text, text)
 
-    # 10. status reports every model with its own numbers
+    # 10. Groq first when a key exists, and it answers with its own shape
+    reset()
+    providers.GROQ_API_KEY = "TEST"
+    providers.MODEL_COOLDOWN_UNTIL.clear()
+    names = [f"{m['provider']}/{m['model']}" for m in providers.active_chain(providers.LLM_CHAIN)]
+    check("groq is first in the chain", names[0] == "groq/openai/gpt-oss-120b", names[:3])
+    s = ChainSession({})
+    text = await providers.chat(s, "مرحبا")
+    check("groq answers first", "gpt-oss-120b" in text, text)
+    check("gemini untouched", providers.COUNTERS.get("model:gemini:gemini-3.5-flash-lite") == 0)
+
+    # 11. Groq out of daily quota -> silent fallback to Gemini, same reply shape
+    reset()
+    s = ChainSession({"openai/gpt-oss-120b": "quota", "openai/gpt-oss-20b": "quota"})
+    text = await providers.chat(s, "مرحبا")
+    check("quota on groq -> gemini answers silently", "gemini-3.5-flash-lite" in text, text)
+    check("no exception to the caller", isinstance(text, str) and bool(text))
+
+    # 12. per-minute 429 puts that model on cooldown, next request skips it
+    reset()
+    s = ChainSession({"openai/gpt-oss-120b": "rpm"})
+    await providers.chat(s, "مرحبا")
+    check("rpm -> cooldown set", providers.MODEL_COOLDOWN_UNTIL.get("model:groq:openai/gpt-oss-120b", 0) > 0)
+    s2 = ChainSession({})
+    await providers.chat(s2, "مرحبا")
+    check("cooldown -> model skipped next time", "openai/gpt-oss-120b" not in s2.seen, s2.seen)
+    providers.MODEL_COOLDOWN_UNTIL.clear()
+    providers.GROQ_API_KEY = ""
+
+    # 13. status reports every model with its own numbers
     st = providers.status()
     # four Gemini models are active with no Groq or Cloudflare keys present
     check("status lists models", len(st["chat_models"]) >= 4, st["chat_models"])

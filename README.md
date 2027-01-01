@@ -50,6 +50,7 @@ Locally you still need a public HTTPS URL for the webhook, so most people skip s
    | --- | --- |
    | `TELEGRAM_BOT_TOKEN` | from BotFather |
    | `GEMINI_API_KEY` | from AI Studio |
+   | `GROQ_API_KEY` | optional, from console.groq.com: makes Groq the primary model |
    | `WEBHOOK_SECRET` | any long random string: `python -c "import secrets;print(secrets.token_urlsafe(32))"` |
    | `PYTHON_VERSION` | `3.11.9` |
 
@@ -125,14 +126,18 @@ those keys are added.
 
 | Model | Daily cap here | Real free limit | Quality |
 | --- | --- | --- | --- |
-| Gemini 3.5 Flash-Lite | 480 | ~500/day | best free tier, good Levantine Arabic |
+| Groq gpt-oss-120b | 90 | ~100/day | primary: fastest, sub-second, good Arabic |
+| Groq gpt-oss-20b | 90 | ~100/day | second Groq model, its own quota |
+| Gemini 3.5 Flash-Lite | 480 | ~500/day | silent fallback, good Levantine Arabic |
 | Gemini 3.1 Flash-Lite | 480 | ~500/day | same class, separate quota |
-| Groq gpt-oss-120b | 90 | ~100/day | fast, decent Arabic |
 | Gemma 4 26B-A4B | 4000 | 14,400/day, 30/min | volume model, ~11-16s per reply |
 | Gemma 4 31B | 4000 | 14,400/day, 30/min | volume model, was 503 / hanging on 31 Dec |
-| Groq gpt-oss-20b | 90 | ~100/day | small and fast |
 | Cloudflare Llama 3.3 70B | 120 | 10,000 neurons/day | decent, neuron-hungry |
 | Cloudflare Llama 3.1 8B | 300 | shared 10k neurons | last resort, weak Arabic |
+
+The switch between them is silent: the user never learns which model answered, and a
+model that returns a per-minute 429 is skipped for 45 seconds (`MODEL_COOLDOWN_SECONDS`)
+instead of being retried on every message.
 
 Whole-system ceilings: **5,000 replies**, **700 voice notes**, **5,000 spoken replies**,
 **150 messages per person**, all configurable.

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 import logging
 import os
 from collections import defaultdict
@@ -51,12 +52,12 @@ THINKING_LEVEL = os.getenv("THINKING_LEVEL", "minimal").strip()
 # real free limit so the bot degrades before the provider starts refusing.
 
 DEFAULT_LLM_CHAIN = (
-    "gemini:gemini-3.5-flash-lite:480,"          # best free quality, ~500/day real
+    "groq:openai/gpt-oss-120b:90,"               # primary: LPU, sub-second, ~100/day real
+    "groq:openai/gpt-oss-20b:90,"                # second Groq model, its own quota
+    "gemini:gemini-3.5-flash-lite:480,"          # silent fallback, ~500/day real
     "gemini:gemini-3.1-flash-lite:480,"          # same class, separate quota
-    "groq:openai/gpt-oss-120b:90,"               # fast, decent Arabic, ~100/day
     "gemini:gemma-4-26b-a4b-it:4000,"            # volume model, 14,400/day real, ~11-16s
     "gemini:gemma-4-31b-it:4000,"                # second volume model, often 503/hangs
-    "groq:openai/gpt-oss-20b:90,"                # small, fast
     "cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast:120,"   # neuron-hungry
     "cloudflare:@cf/meta/llama-3.1-8b-instruct-fp8-fast:300,"    # cheap last resort
 )
@@ -151,12 +152,21 @@ class DailyCounter:
 COUNTERS = DailyCounter(DAY_UTC_OFFSET_HOURS)
 
 
+MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+COOLDOWN_SECONDS = _int("MODEL_COOLDOWN_SECONDS", 45)
+
+
 def _model_key(entry: dict) -> str:
     return f"model:{entry['provider']}:{entry['model']}"
 
 
 def _model_left(entry: dict) -> bool:
-    return COUNTERS.get(_model_key(entry)) < entry["limit"]
+    if COUNTERS.get(_model_key(entry)) >= entry["limit"]:
+        return False
+    until = MODEL_COOLDOWN_UNTIL.get(_model_key(entry), 0)
+    if until and time.time() < until:
+        return False  # recently rate limited per minute: skip quietly for a bit
+    return True
 
 
 def llm_budget_left() -> bool:
@@ -381,6 +391,8 @@ async def _try_chain(session, chain: list[dict], counter_key: str, call) -> str:
             quota_failures += 1
             continue
         except ModelUnavailable as exc:
+            if "per-minute" in str(exc):
+                MODEL_COOLDOWN_UNTIL[_model_key(entry)] = time.time() + COOLDOWN_SECONDS
             log.warning("%s/%s unavailable: %s", entry["provider"], entry["model"], exc)
             errors.append(f"{entry['model']}: unavailable")
             # A per-minute 429 is worth one quick retry on the next model, not a wait.
@@ -436,6 +448,7 @@ def status() -> dict:
                 "model": f"{entry['provider']}/{entry['model']}",
                 "used": snap.get(key, 0),
                 "limit": entry["limit"],
+                "cooling": MODEL_COOLDOWN_UNTIL.get(key, 0) > time.time(),
             }
         )
     stt = []
